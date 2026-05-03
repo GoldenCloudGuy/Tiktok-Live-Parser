@@ -308,6 +308,8 @@ client.on('gift', (event: GiftEvent) => {
 | `apiKey` | `string` | `process.env.TIKTOOL_API_KEY` | Your TikTool API key |
 | `autoReconnect` | `boolean` | `true` | Auto-reconnect on disconnect |
 | `maxReconnectAttempts` | `number` | `5` | Max reconnection attempts |
+| `memoryProfile` | `'constrained' \| 'balanced'` | `'constrained'` | In-memory retention profile for recent event snapshots |
+| `webhook` | `WebhookManagerOptions` | `{}` | Webhook queue, retry, timeout, and storage configuration |
 
 **Methods:**
 - `client.on(event, handler)` — Register event handler
@@ -316,6 +318,99 @@ client.on('gift', (event: GiftEvent) => {
 - `client.disconnect()` — Disconnect from stream
 - `client.connected` — Whether currently connected
 - `client.eventCount` — Total events received
+- `client.createWebhook(config)` / `listWebhooks()` / `getWebhook(id)` / `updateWebhook(id, config)` / `deleteWebhook(id)` / `testWebhook(id)` — Webhook lifecycle helpers
+- `client.webhooks.getLogs()` / `getDeadLetter()` / `getMetrics()` — Delivery observability
+
+### Webhook Delivery
+
+Built-in file-backed webhook engine for forwarding stream events without running a separate server.
+
+- Supported event keys: `chat`, `gift`, `room_user`, `stream_status`, `error`, `summary`
+- Envelope: `eventType`, `stream`, `ts`, `payload`, `deliveryId`, `attempt`
+- URL validation: `http` / `https` only
+- Reliability: bounded queue + retry with exponential backoff and jitter
+- Security: HMAC-SHA256 in `X-Webhook-Signature` over `timestamp.payload`
+- Resilience: short cooldown circuit breaker after repeated hard failures
+
+```typescript
+import { TikTokLive } from 'tiktok-live-api';
+
+const client = new TikTokLive('streamer_username', {
+  apiKey: process.env.TIKTOOL_API_KEY,
+  memoryProfile: 'constrained',
+  webhook: {
+    maxConcurrency: 4,
+    queueMax: 1000,
+    retryBaseMs: 500,
+    retryMaxMs: 30000,
+    defaultTimeoutMs: 5000,
+    logMax: 500,
+    storagePath: './webhooks.json',
+  },
+});
+
+const hook = client.createWebhook({
+  name: 'Local Receiver',
+  url: 'http://127.0.0.1:8080/hook',
+  eventTypes: ['chat', 'gift', 'summary'],
+  secret: 'replace-me',
+  maxRetries: 3,
+});
+
+await client.testWebhook(hook.id);
+```
+
+### Webhook Environment Variables
+
+- `WEBHOOK_MAX_CONCURRENCY`
+- `WEBHOOK_QUEUE_MAX`
+- `WEBHOOK_RETRY_BASE_MS`
+- `WEBHOOK_RETRY_MAX_MS`
+- `WEBHOOK_DEFAULT_TIMEOUT_MS`
+- `WEBHOOK_LOG_MAX`
+
+### Webhook API (Dashboard Service)
+
+When running `npm run start:dashboard`:
+
+- `GET /api/webhooks`
+- `POST /api/webhooks`
+- `GET /api/webhooks/:id`
+- `PUT /api/webhooks/:id`
+- `DELETE /api/webhooks/:id`
+- `POST /api/webhooks/:id/test`
+- `GET /api/webhooks/deliveries`
+- `GET /api/events` (SSE)
+
+```bash
+curl -X POST http://localhost:3000/api/webhooks \
+  -H "content-type: application/json" \
+  -d '{"name":"local","url":"http://127.0.0.1:8080/hook","eventTypes":["chat","summary"],"secret":"demo"}'
+```
+
+### HMAC Verification Example
+
+```javascript
+import crypto from 'crypto';
+
+function verify(sigHeader, tsHeader, rawBody, secret) {
+  const expected = crypto.createHmac('sha256', secret).update(`${tsHeader}.${rawBody}`).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(sigHeader || ''), Buffer.from(expected));
+}
+```
+
+### Memory Tuning
+
+- `MEMORY_PROFILE=constrained` (default): lower retention caps and shorter TTLs
+- `MEMORY_PROFILE=balanced`: higher caps for richer local history
+- Recommended constrained runtime:
+  - `NODE_OPTIONS=--max-old-space-size=384`
+
+### Docker Quick Start (Constrained)
+
+```bash
+docker compose up --build
+```
 
 ### `new TikTokCaptions(uniqueId, options?)`
 

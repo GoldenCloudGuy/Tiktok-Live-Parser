@@ -125,6 +125,14 @@ export interface ErrorEvent {
   error: string;
 }
 
+/** Compact heartbeat payload with bounded recent state. */
+export interface SummaryEvent {
+  uniqueId: string;
+  connected: boolean;
+  eventCount: number;
+  recentEvents: Array<{ ts: number; event: string }>;
+}
+
 /**
  * Map of event names to their payload types for {@link TikTokLive}.
  */
@@ -146,6 +154,7 @@ export interface TikTokLiveEventMap {
   disconnected: DisconnectedEvent;
   error: ErrorEvent;
   event: Record<string, unknown>;
+  summary: SummaryEvent;
 }
 
 /**

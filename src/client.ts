@@ -22,6 +22,12 @@
 
 import WebSocket from 'ws';
 import type { TikTokLiveEventMap } from './types';
+import {
+  type WebhookConfig,
+  type WebhookEventType,
+  type WebhookManagerOptions,
+  WebhookManager,
+} from './webhooks';
 
 const WS_BASE = 'wss://api.tik.tools';
 const VERSION = '1.0.0';
@@ -34,6 +40,10 @@ export interface TikTokLiveOptions {
   autoReconnect?: boolean;
   /** Max reconnection attempts (default: 5). */
   maxReconnectAttempts?: number;
+  /** Constrained applies tighter in-memory retention defaults. */
+  memoryProfile?: 'constrained' | 'balanced';
+  /** Optional webhook manager configuration. */
+  webhook?: WebhookManagerOptions;
 }
 
 type EventHandler<T> = (data: T) => void | Promise<void>;
@@ -65,6 +75,10 @@ export class TikTokLive {
   private _intentionalClose = false;
   private _reconnectAttempts = 0;
   private _eventCount = 0;
+  private _recentEvents: Array<{ ts: number; event: string }> = [];
+  private _recentEventCap: number;
+  private _compactHeartbeat: NodeJS.Timeout | null = null;
+  private _webhooks: WebhookManager;
 
   /**
    * Create a new TikTokLive client.
@@ -85,6 +99,8 @@ export class TikTokLive {
     }
     this.autoReconnect = options.autoReconnect ?? true;
     this.maxReconnectAttempts = options.maxReconnectAttempts ?? 5;
+    this._recentEventCap = options.memoryProfile === 'balanced' ? 1000 : 200;
+    this._webhooks = new WebhookManager(options.webhook);
   }
 
   /** Whether the client is currently connected. */
@@ -95,6 +111,10 @@ export class TikTokLive {
   /** Total number of events received this session. */
   get eventCount(): number {
     return this._eventCount;
+  }
+
+  get webhooks(): WebhookManager {
+    return this._webhooks;
   }
 
   /**
@@ -174,6 +194,7 @@ export class TikTokLive {
         this._connected = true;
         this._reconnectAttempts = 0;
         this._emit('connected', { uniqueId: this.uniqueId });
+        this._startHeartbeat();
         resolve();
       });
 
@@ -183,8 +204,10 @@ export class TikTokLive {
           this._eventCount++;
           const eventType: string = event.event || 'unknown';
           const data = event.data || event;
+          this._rememberEvent(eventType);
           this._emit('event', event);
           this._emit(eventType, data);
+          this._emitWebhook(eventType, (data || {}) as Record<string, unknown>);
         } catch {
           // skip malformed messages
         }
@@ -193,6 +216,7 @@ export class TikTokLive {
       this._ws.on('close', () => {
         this._connected = false;
         this._emit('disconnected', { uniqueId: this.uniqueId });
+        this._stopHeartbeat();
         this._maybeReconnect();
       });
 
@@ -213,6 +237,31 @@ export class TikTokLive {
       this._ws = null;
     }
     this._connected = false;
+    this._stopHeartbeat();
+  }
+
+  createWebhook(input: Partial<WebhookConfig>): WebhookConfig {
+    return this._webhooks.create(input);
+  }
+
+  listWebhooks(): WebhookConfig[] {
+    return this._webhooks.list();
+  }
+
+  getWebhook(id: string): WebhookConfig | undefined {
+    return this._webhooks.get(id);
+  }
+
+  updateWebhook(id: string, input: Partial<WebhookConfig>): WebhookConfig {
+    return this._webhooks.update(id, input);
+  }
+
+  deleteWebhook(id: string): boolean {
+    return this._webhooks.remove(id);
+  }
+
+  testWebhook(id: string): Promise<void> {
+    return this._webhooks.test(id);
   }
 
   private async _maybeReconnect(): Promise<void> {
@@ -231,5 +280,51 @@ export class TikTokLive {
     } catch {
       // reconnect will retry
     }
+  }
+
+  private _startHeartbeat(): void {
+    this._stopHeartbeat();
+    this._compactHeartbeat = setInterval(() => {
+      this._emit('summary', {
+        uniqueId: this.uniqueId,
+        connected: this._connected,
+        eventCount: this._eventCount,
+        recentEvents: this._recentEvents.slice(0, 20),
+      });
+      this._webhooks.enqueue('summary', this.uniqueId, {
+        connected: this._connected,
+        eventCount: this._eventCount,
+      });
+    }, 15_000);
+  }
+
+  private _stopHeartbeat(): void {
+    if (!this._compactHeartbeat) return;
+    clearInterval(this._compactHeartbeat);
+    this._compactHeartbeat = null;
+  }
+
+  private _rememberEvent(eventType: string): void {
+    this._recentEvents.unshift({ ts: Date.now(), event: eventType });
+    if (this._recentEvents.length > this._recentEventCap) {
+      this._recentEvents.length = this._recentEventCap;
+    }
+  }
+
+  private _emitWebhook(eventType: string, payload: Record<string, unknown>): void {
+    const normalized = this._toWebhookEvent(eventType);
+    if (!normalized) return;
+    this._webhooks.enqueue(normalized, this.uniqueId, payload);
+  }
+
+  private _toWebhookEvent(eventType: string): WebhookEventType | null {
+    if (eventType === 'chat') return 'chat';
+    if (eventType === 'gift') return 'gift';
+    if (eventType === 'roomUserSeq') return 'room_user';
+    if (eventType === 'connected' || eventType === 'disconnected' || eventType === 'streamEnd') {
+      return 'stream_status';
+    }
+    if (eventType === 'error') return 'error';
+    return null;
   }
 }

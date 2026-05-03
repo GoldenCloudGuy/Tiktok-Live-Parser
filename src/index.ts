@@ -28,6 +28,15 @@ export { TikTokLive } from './client';
 export type { TikTokLiveOptions } from './client';
 export { TikTokCaptions } from './captions';
 export type { TikTokCaptionsOptions } from './captions';
+export { WebhookManager } from './webhooks';
+export type {
+  WebhookConfig,
+  WebhookEventType,
+  WebhookEnvelope,
+  WebhookManagerOptions,
+  WebhookMetrics,
+  DeliveryLogItem,
+} from './webhooks';
 export type {
   TikTokUser,
   ChatEvent,
@@ -43,6 +52,7 @@ export type {
   ConnectedEvent,
   DisconnectedEvent,
   ErrorEvent,
+  SummaryEvent,
   TikTokLiveEventMap,
   TikTokCaptionsEventMap,
 } from './types';

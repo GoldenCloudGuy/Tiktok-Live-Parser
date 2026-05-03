@@ -18,7 +18,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup src/index.ts --format cjs,esm --dts --clean",
+    "build": "tsup src/index.ts src/dashboard.ts --format cjs,esm --dts --clean",
+    "start:dashboard": "node dist/dashboard.js",
     "prepublishOnly": "npm run build"
   },
   "keywords": [
@@ -71,9 +72,11 @@
   },
   "homepage": "https://tik.tools",
   "dependencies": {
+    "express": "^4.21.2",
     "ws": "^8.16.0"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
     "@types/ws": "^8.5.10",
     "tsup": "^8.0.0",
     "typescript": "^5.3.0"

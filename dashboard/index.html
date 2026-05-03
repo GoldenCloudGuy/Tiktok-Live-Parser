@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Webhook Dashboard</title>
+  <style>
+    :root { --bg:#0b1220; --panel:#111b2e; --text:#e9eefc; --muted:#9eb0d2; --ok:#2ecc71; --bad:#ff6b6b; --accent:#3aa0ff; }
+    body { margin:0; font-family: "Segoe UI",sans-serif; background: radial-gradient(1000px 500px at 10% -20%, #1a2f57, transparent), var(--bg); color:var(--text); }
+    .wrap { max-width:1100px; margin:24px auto; padding:0 16px; }
+    .grid { display:grid; gap:12px; grid-template-columns:1fr 1fr; }
+    .card { background:var(--panel); border:1px solid #22395f; border-radius:12px; padding:14px; }
+    h1,h2 { margin:0 0 10px; }
+    input,select,button { background:#0b1527; color:var(--text); border:1px solid #2b4670; border-radius:8px; padding:8px; }
+    button { cursor:pointer; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th,td { border-bottom:1px solid #22395f; text-align:left; padding:8px 6px; }
+    .muted{color:var(--muted)} .ok{color:var(--ok)} .bad{color:var(--bad)}
+    @media (max-width:900px){ .grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Webhooks</h1>
+  <p class="muted">Create, test, and monitor webhook deliveries.</p>
+  <div class="grid">
+    <div class="card">
+      <h2>Add Webhook</h2>
+      <input id="name" placeholder="Name" />
+      <input id="url" placeholder="http://127.0.0.1:8080/hook" style="width:100%;margin-top:8px;" />
+      <input id="secret" placeholder="Secret (optional)" style="width:100%;margin-top:8px;" />
+      <div style="margin-top:8px;">
+        <label><input type="checkbox" value="chat" checked> chat</label>
+        <label><input type="checkbox" value="gift"> gift</label>
+        <label><input type="checkbox" value="room_user"> room_user</label>
+        <label><input type="checkbox" value="stream_status"> stream_status</label>
+        <label><input type="checkbox" value="error"> error</label>
+        <label><input type="checkbox" value="summary"> summary</label>
+      </div>
+      <button id="create" style="margin-top:10px;">Create</button>
+      <p id="msg" class="muted"></p>
+    </div>
+    <div class="card">
+      <h2>Metrics</h2>
+      <pre id="metrics" class="muted">{}</pre>
+    </div>
+  </div>
+  <div class="card" style="margin-top:12px;">
+    <h2>Configured Webhooks</h2>
+    <table>
+      <thead><tr><th>Name</th><th>URL</th><th>Enabled</th><th>Events</th><th>Actions</th></tr></thead>
+      <tbody id="hooks"></tbody>
+    </table>
+  </div>
+  <div class="card" style="margin-top:12px;">
+    <h2>Recent Deliveries</h2>
+    <table>
+      <thead><tr><th>Time</th><th>Webhook</th><th>Type</th><th>Status</th><th>Attempt</th><th>Error</th></tr></thead>
+      <tbody id="deliveries"></tbody>
+    </table>
+  </div>
+</div>
+<script>
+  const hooksEl = document.getElementById('hooks');
+  const deliveriesEl = document.getElementById('deliveries');
+  const msgEl = document.getElementById('msg');
+  const metricsEl = document.getElementById('metrics');
+  let hooks = [];
+
+  async function j(url, opts){ const r=await fetch(url, opts); if(!r.ok) throw new Error((await r.json()).error||r.statusText); return r.status===204?null:r.json(); }
+  function selectedEvents(){ return [...document.querySelectorAll('input[type=checkbox]:checked')].map(x=>x.value); }
+
+  async function loadHooks(){
+    hooks = await j('/api/webhooks');
+    hooksEl.innerHTML = hooks.map(h=>`<tr>
+      <td>${h.name}</td><td>${h.url}</td><td>${h.enabled}</td><td>${h.eventTypes.join(', ')||'all'}</td>
+      <td><button onclick="testHook('${h.id}')">Test</button> <button onclick="toggleHook('${h.id}', ${!h.enabled})">${h.enabled?'Disable':'Enable'}</button> <button onclick="delHook('${h.id}')">Delete</button></td>
+    </tr>`).join('');
+  }
+
+  async function loadDeliveries(){
+    const d = await j('/api/webhooks/deliveries');
+    metricsEl.textContent = JSON.stringify(d.metrics, null, 2);
+    deliveriesEl.innerHTML = d.log.slice(0,50).map(x=>`<tr>
+      <td>${new Date(x.ts).toLocaleTimeString()}</td><td>${x.webhookId}</td><td>${x.eventType}</td>
+      <td class="${x.status==='success'?'ok':'bad'}">${x.status}</td><td>${x.attempt}</td><td>${x.error||''}</td>
+    </tr>`).join('');
+  }
+
+  async function testHook(id){ await j(`/api/webhooks/${id}/test`, {method:'POST'}); msgEl.textContent='Test queued'; await loadDeliveries(); }
+  async function delHook(id){ await j(`/api/webhooks/${id}`, {method:'DELETE'}); await loadHooks(); }
+  async function toggleHook(id, enabled){ await j(`/api/webhooks/${id}`, {method:'PUT', headers:{'content-type':'application/json'}, body:JSON.stringify({enabled})}); await loadHooks(); }
+
+  document.getElementById('create').onclick = async () => {
+    try {
+      await j('/api/webhooks', {
+        method:'POST',
+        headers:{'content-type':'application/json'},
+        body:JSON.stringify({
+          name: document.getElementById('name').value || 'webhook',
+          url: document.getElementById('url').value,
+          secret: document.getElementById('secret').value,
+          eventTypes: selectedEvents(),
+          enabled: true
+        })
+      });
+      msgEl.textContent = 'Created';
+      await loadHooks();
+    } catch (e) { msgEl.textContent = e.message; }
+  };
+
+  const es = new EventSource('/api/events');
+  es.addEventListener('delivery', () => loadDeliveries());
+  es.addEventListener('heartbeat', () => loadDeliveries());
+
+  loadHooks(); loadDeliveries();
+  window.testHook=testHook; window.delHook=delHook; window.toggleHook=toggleHook;
+</script>
+</body>
+</html>

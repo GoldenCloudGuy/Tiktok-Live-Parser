@@ -1,0 +1,21 @@
+version: "3.9"
+services:
+  dashboard:
+    build: .
+    command: sh -c "npm run build && node dist/dashboard.js"
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - MEMORY_PROFILE=constrained
+      - NODE_OPTIONS=--max-old-space-size=384
+      - WEBHOOK_MAX_CONCURRENCY=4
+      - WEBHOOK_QUEUE_MAX=1000
+      - WEBHOOK_RETRY_BASE_MS=500
+      - WEBHOOK_RETRY_MAX_MS=30000
+      - WEBHOOK_DEFAULT_TIMEOUT_MS=5000
+      - WEBHOOK_LOG_MAX=500
+      - STREAMS=
+      - TIKTOOL_API_KEY=
+    mem_limit: 512m
+    restart: unless-stopped
