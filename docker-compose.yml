@@ -1,0 +1,15 @@
+services:
+  tiktok-dashboard:
+    build: .
+    container_name: tiktok-live-dashboard
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      PORT: "8787"
+      WHITELIST_AUTHENTICATED_SESSION_ID_HOST: "${WHITELIST_AUTHENTICATED_SESSION_ID_HOST:-tiktok.eulerstream.com}"
+      TIKTOK_SESSIONID: "${TIKTOK_SESSIONID}"
+      TIKTOK_TT_TARGET_IDC: "${TIKTOK_TT_TARGET_IDC}"
+    volumes:
+      - ./dashboard-streams.json:/app/dashboard-streams.json
+      - ./avatars:/app/avatars
